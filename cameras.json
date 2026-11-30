@@ -1,6 +1,6 @@
 {
   "version": "1.9",
-  "updated": "2026-11-29",
+  "updated": "2026-11-30",
   "cameras": [
     {
       "id": "seapoint-lions-head",
@@ -118,7 +118,7 @@
       "id": "table-mountain-lions-head",
       "name": "Table Mountain & Lion’s Head Panorama",
       "type": "youtube",
-      "streamUrl": "https://www.youtube.com/embed/JBV7KTTI4JQ",
+      "streamUrl": "https://www.youtube.com/embed/5q5VmkxD6C8",
       "enabled": true,
       "location": {
         "area": "City Bowl",
