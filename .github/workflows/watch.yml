@@ -80,6 +80,9 @@ jobs:
                 echo "Monitor already started within the hour; not starting it again."
               fi
             fi
+            # Stop before the job's time limit rather than be killed by it:
+            # a killed run never starts its successor.
+            [ $((SECONDS + 600)) -lt "$stop_at" ] || break
             sleep 600
           done
 

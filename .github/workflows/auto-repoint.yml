@@ -108,7 +108,9 @@ jobs:
 
           # One long-lived branch, force-pushed each run, so repeated failures
           # collect in a single PR instead of spawning a new one every time.
-          git checkout -B "$BRANCH"
+          # Based on the commit the results were worked out from: on a main
+          # that moved meanwhile, the PR would undo the other changes.
+          git checkout -B "$BRANCH" "$GITHUB_SHA"
           if [ -f cameras.review.json ]; then mv cameras.review.json cameras.json; fi
           git add cameras.json
           git commit -m "Repoint dead cameras to their current live stream IDs

@@ -280,7 +280,7 @@ echo "{\"items\":[$(video OLDtttttttt 'Cape Town Live Cam' none true UCflooring)
 echo '' > "$FIXTURES/search.json"
 run_case
 expect "nothing repointed" "$CHANGED" 0
-expect "summary says both failed" "$(grep -c 'both failed' "$WORK/summary.md")" 1
+expect "summary says the lookups failed" "$(grep -c 'lookups failed' "$WORK/summary.md")" 1
 expect "paused anyway: its own stream is known to have ended" "$(ON_OF table-mountain)" false
 
 echo "All cameras healthy: nothing to do"
@@ -330,7 +330,8 @@ expect "summary says still paused" "$(grep -c 'Still paused' "$WORK/summary.md")
 echo "Paused, channel live again (trustChannel): switched back on straight away"
 setup "[$CAM_T_PAUSED]"
 echo "{\"items\":[$(video OLDtttttttt 'Cape Town Live Stream 24/7' none true UCflooring "$T_DEC1" 2026-12-01T14:33:24Z)]}" > "$FIXTURES/videos.json"
-echo '{"items":[{"id":{"videoId":"NEWtttttttt"},"snippet":{"title":"Cape Town Live Stream 24/7"}}]}' > "$FIXTURES/search.json"
+echo '{"items":[]}' > "$FIXTURES/search.json"
+echo '{"items":[{"contentDetails":{"videoId":"NEWtttttttt"}}]}' > "$FIXTURES/playlist.json"
 echo "{\"items\":[$(video NEWtttttttt 'Cape Town Live Stream at Night' live true UCflooring 2026-12-02T10:00:00Z)]}" > "$FIXTURES/video-NEWtttttttt.json"
 run_case
 expect "repointed" "$(URL_OF table-mountain)" "https://www.youtube.com/embed/NEWtttttttt"
@@ -342,7 +343,8 @@ expect "summary gives the new stream's start" "$(grep -c 'live since 2026-12-02T
 echo "Paused, renamed stream on a camera without trustChannel: stays paused, the PR switches it on"
 setup "[$(echo "$CAM_T_PAUSED" | jq -c 'del(.trustChannel)')]"
 echo "{\"items\":[$(video OLDtttttttt 'Cape Town Live Stream 24/7' none true UCflooring "$T_DEC1" 2026-12-01T14:33:24Z)]}" > "$FIXTURES/videos.json"
-echo '{"items":[{"id":{"videoId":"NEWtttttttt"},"snippet":{"title":"Cape Town Live, new name"}}]}' > "$FIXTURES/search.json"
+echo '{"items":[]}' > "$FIXTURES/search.json"
+echo '{"items":[{"contentDetails":{"videoId":"NEWtttttttt"}}]}' > "$FIXTURES/playlist.json"
 echo "{\"items\":[$(video NEWtttttttt 'Cape Town Live, new name' live true UCflooring 2026-12-02T10:00:00Z)]}" > "$FIXTURES/video-NEWtttttttt.json"
 run_case
 expect "main: still paused" "$(ON_OF table-mountain) $(PAUSED_OF table-mountain)" "false 2026-12-01T21:36:00Z"
@@ -383,6 +385,42 @@ echo "{\"items\":[$(video NEWaaaaaaaa 'Sea Point Live' live true UCvanilla)]}" >
 run_case
 expect "note kept" "$(NOTE_OF sea-point)" "Owner note"
 
+# --- Review findings, 2026-12-02 ----------------------------------------------
+
+echo "Paused cameras skip search (100 quota units), so search alone cannot restore one"
+setup "[$CAM_T_PAUSED]"
+echo "{\"items\":[$(video OLDtttttttt 'Cape Town Live Stream 24/7' none true UCflooring "$T_DEC1" 2026-12-01T14:33:24Z)]}" > "$FIXTURES/videos.json"
+echo '{"items":[{"id":{"videoId":"NEWtttttttt"},"snippet":{"title":"Cape Town Live Stream 24/7"}}]}' > "$FIXTURES/search.json"
+echo '{"items":[{"contentDetails":{"videoId":"OLDtttttttt"}}]}' > "$FIXTURES/playlist.json"
+echo "{\"items\":[$(video NEWtttttttt 'Cape Town Live Stream 24/7' live true UCflooring 2026-12-02T10:00:00Z)]}" > "$FIXTURES/video-NEWtttttttt.json"
+run_case
+expect "still paused" "$(ON_OF table-mountain)" false
+
+echo "Switched back on by a person with the pause marker left behind, then dies: paused again"
+setup "[$(echo "$CAM_T_PAUSED" | jq -c '.enabled = true')]"
+echo "{\"items\":[$(video OLDtttttttt 'Cape Town Live Stream 24/7' none true UCflooring "$T_DEC1" 2026-12-01T14:33:24Z)]}" > "$FIXTURES/videos.json"
+echo '{"items":[]}' > "$FIXTURES/search.json"
+echo '{"items":[{"contentDetails":{"videoId":"OLDtttttttt"}}]}' > "$FIXTURES/playlist.json"
+run_case
+expect "switched off" "$(ON_OF table-mountain)" false
+expect "new pause time" "$([ "$(PAUSED_OF table-mountain)" != 2026-12-01T21:36:00Z ] && echo yes)" yes
+expect "committed" "$DIRECT" true
+
+echo "A person's note survives a pause and the restore"
+setup "[$(echo "$CAM_T" | jq -c '.note = "Owner note"')]"
+echo "{\"items\":[$(video OLDtttttttt 'Cape Town Live Stream 24/7' none true UCflooring "$T_DEC1" 2026-12-01T14:33:24Z)]}" > "$FIXTURES/videos.json"
+echo '{"items":[]}' > "$FIXTURES/search.json"
+echo '{"items":[{"contentDetails":{"videoId":"OLDtttttttt"}}]}' > "$FIXTURES/playlist.json"
+run_case
+expect "paused, note kept" "$(ON_OF table-mountain) $(NOTE_OF table-mountain)" "false Owner note"
+PAUSED_WITH_NOTE=$(jq -c '.cameras' "$WORK/cameras.json")
+setup "$PAUSED_WITH_NOTE"
+echo "{\"items\":[$(video OLDtttttttt 'Cape Town Live Stream 24/7' none true UCflooring "$T_DEC1" 2026-12-01T14:33:24Z)]}" > "$FIXTURES/videos.json"
+echo '{"items":[]}' > "$FIXTURES/search.json"
+echo '{"items":[{"contentDetails":{"videoId":"NEWtttttttt"}}]}' > "$FIXTURES/playlist.json"
+echo "{\"items\":[$(video NEWtttttttt 'Cape Town Live Stream at Night' live true UCflooring 2026-12-02T10:00:00Z)]}" > "$FIXTURES/video-NEWtttttttt.json"
+run_case
+expect "restored, note kept" "$(ON_OF table-mountain) $(NOTE_OF table-mountain)" "true Owner note"
 if [ "$FAILURES" -gt 0 ]; then
   echo "$FAILURES check(s) failed"
   exit 1

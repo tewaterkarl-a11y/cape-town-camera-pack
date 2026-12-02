@@ -142,7 +142,7 @@ fi
 # Kept apart from failed_ids so the bot-wall guard below counts only checks.
 paused_lines=()
 while IFS=$'\t' read -r id name since; do
-  [ -n "$id" ] && paused_lines+=("CAMERA PAUSED: ${name} (${id}) — its stream ended with nothing live to replace it, so it has been hidden from visitors since ${since}. It comes back by itself when its channel is live again.")
+  [ -n "$id" ] && paused_lines+=("CAMERA PAUSED: ${name} (${id}) — its stream ended with nothing live to replace it, so it has been hidden from visitors since ${since}. Auto-repoint keeps looking: a replacement it may apply switches it back on, anything else arrives as a PR. To keep it off for good, delete its autoPaused.")
 done < <(jq -r '.cameras[] | select(.enabled != true and (.autoPaused // "") != "") | [.id, .name, .autoPaused] | @tsv' cameras.json)
 
 # Sanity guard (scrape path only): if EVERY camera failed but the site is up,

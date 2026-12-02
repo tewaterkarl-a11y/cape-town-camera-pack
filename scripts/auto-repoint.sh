@@ -94,14 +94,15 @@ edit() { # file [jq args...] filter
 # Only cameras that are on: a paused one keeps the time it was first paused.
 pause() { # file camera-id
   edit "$1" --arg id "$2" --arg t "$NOW" --arg n "$PAUSE_NOTE" \
-    '(.cameras[] | select(.id == $id and .enabled == true)) |= (.enabled = false | .autoPaused = $t | .note = $n)'
+    '(.cameras[] | select(.id == $id and .enabled == true)) |= (.enabled = false | .autoPaused = $t | .note = (.note // $n))'
 }
 
-# Switches the camera on. Removes the note only if this script wrote it.
+# Switches the camera on. Removes the pause marker, and the note only if it
+# is the one this script wrote, so a person's note survives.
 point_at() { # file camera-id video-id
-  edit "$1" --arg id "$2" --arg url "https://www.youtube.com/embed/$3" \
-    '(.cameras[] | select(.id == $id)) |= (.streamUrl = $url | .enabled = true
-      | if .autoPaused then del(.autoPaused, .note) else . end)'
+  edit "$1" --arg id "$2" --arg url "https://www.youtube.com/embed/$3" --arg n "$PAUSE_NOTE" \
+    '(.cameras[] | select(.id == $id)) |= (.streamUrl = $url | .enabled = true | del(.autoPaused)
+      | if .note == $n then del(.note) else . end)'
 }
 
 # Records why a broken camera was not repaired, and pauses it in both results
@@ -113,9 +114,9 @@ give_up() { # summary line without the trailing newline
       outcome=" Still paused: hidden from visitors since ${paused}."
     else
       outcome=" **Paused**: hidden from visitors, so they do not see the ended stream's recording, until a live replacement is found."
-      pause cameras.json "$id"
-      pause "$REVIEW_FILE" "$id"
     fi
+    pause cameras.json "$id"
+    pause "$REVIEW_FILE" "$id"
   fi
   printf -- '%s%s\n' "$1" "$outcome" >> "$SUMMARY_FILE"
 }
@@ -128,8 +129,12 @@ fi
 api() { curl -fsS --max-time 20 "$1" 2>/dev/null; }
 
 # --- 1. Which enabled or paused cameras are currently broken? -----------------
+# "Paused" means switched off with the marker. A camera a person switched back
+# on with the marker left behind counts as on; to keep a paused camera off for
+# good, a person deletes "autoPaused".
 mapfile -t rows < <(jq -r '.cameras[] | select(.enabled == true or (.autoPaused // "") != "")
-  | [.id, .name, .streamUrl, (.channelId // ""), (.titleMatch // ""), (.trustChannel == true), (.autoPaused // "")] | @tsv' cameras.json)
+  | [.id, .name, .streamUrl, (.channelId // ""), (.titleMatch // ""), (.trustChannel == true),
+     (if .enabled == true then "" else (.autoPaused // "") end)] | @tsv' cameras.json)
 [ "${#rows[@]}" -eq 0 ] && { echo "No enabled or paused cameras." >&2; finish; }
 
 ids=""
@@ -212,7 +217,15 @@ for row in "${rows[@]}"; do
   # playlist (2 units) is not cached that way, so its newest entries are always
   # added. A channel can run several cameras (Vanilla runs three), so only
   # titles matching the camera's own titleMatch count.
-  search=$(api "https://www.googleapis.com/youtube/v3/search?part=snippet&channelId=${channel}&eventType=live&type=video&maxResults=25&key=${YT_API_KEY}")
+  #
+  # A paused camera is retried about hourly for as long as it is paused, so it
+  # skips search and its 100 units: whatever replaces it will be a new
+  # broadcast, which is among the channel's newest uploads. Four paused
+  # cameras searching hourly would use the whole daily quota.
+  search=""
+  if [ -z "$paused" ]; then
+    search=$(api "https://www.googleapis.com/youtube/v3/search?part=snippet&channelId=${channel}&eventType=live&type=video&maxResults=25&key=${YT_API_KEY}")
+  fi
   search_ids=""
   if [ -n "$search" ]; then
     search_ids=$(echo "$search" | jq -r --arg m "$match" \
@@ -222,7 +235,7 @@ for row in "${rows[@]}"; do
   recent_ids=$(echo "$recent" | jq -r '[.items[]?.contentDetails.videoId] | join(",")' 2>/dev/null)
 
   if [ -z "$search" ] && [ -z "$recent_ids" ]; then
-    give_up "$(printf -- '- **%s** (`%s`): %s. Channel search and the uploads lookup both failed this run; will retry.' "$name" "$id" "$reason")"
+    give_up "$(printf -- '- **%s** (`%s`): %s. The channel lookups failed this run; will retry.' "$name" "$id" "$reason")"
     continue
   fi
 
