@@ -1,6 +1,6 @@
 {
   "version": "1.9",
-  "updated": "2026-12-01",
+  "updated": "2026-12-02",
   "cameras": [
     {
       "id": "seapoint-lions-head",
@@ -119,7 +119,7 @@
       "name": "Table Mountain & Lion’s Head Panorama",
       "type": "youtube",
       "streamUrl": "https://www.youtube.com/embed/7LoDwzs3Gz0",
-      "enabled": true,
+      "enabled": false,
       "location": {
         "area": "City Bowl",
         "lat": null,
@@ -127,7 +127,9 @@
       },
       "channelId": "UCMyCO_-D2eLocsvoiGob7iw",
       "titleMatch": "Cape Town Live",
-      "trustChannel": true
+      "trustChannel": true,
+      "autoPaused": "2026-12-02T09:57:02Z",
+      "note": "The stream has ended. This camera comes back by itself when the next one goes live."
     }
   ]
 }
