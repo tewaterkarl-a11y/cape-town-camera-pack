@@ -43,8 +43,15 @@ video() { # id title state embeddable channel [actualStartTime] [actualEndTime]
 # run_case <name> ; expects $WORK prepared with cameras.json and $FIXTURES
 run_case() {
   local out
-  out=$(cd "$WORK" && FIXTURES="$FIXTURES" PATH="$WORK/bin:$PATH" YT_API_KEY=test GITHUB_OUTPUT="$WORK/output" \
-    SUMMARY_FILE="$WORK/summary.md" REVIEW_FILE="$WORK/review.json" bash "$ROOT/scripts/auto-repoint.sh" 2>&1)
+  out=$(cd "$WORK" && FIXTURES="$FIXTURES" PATH="$WORK/bin:$PATH" YT_API_KEY=test SEARCH_PAUSED="${SEARCH_PAUSED:-false}" GITHUB_OUTPUT="$WORK/output" \
+    SUMMARY_FILE="$WORK/summary.md" REVIEW_FILE="$WORK/review.tsv" bash "$ROOT/scripts/auto-repoint.sh" 2>&1)
+  # What the PR would hold: the review list applied on top of what went to main.
+  rm -f "$WORK/review.json"
+  if [ -f "$WORK/review.tsv" ]; then
+    mkdir -p "$WORK/pr" && cp "$WORK/cameras.json" "$WORK/pr/"
+    (cd "$WORK/pr" && bash "$ROOT/scripts/auto-repoint.sh" --apply-review "$WORK/review.tsv")
+    cp "$WORK/pr/cameras.json" "$WORK/review.json"
+  fi
   CHANGED=$(grep '^changed=' "$WORK/output" | tail -1 | cut -d= -f2)
   AUTOMERGE=$(grep '^automerge=' "$WORK/output" | tail -1 | cut -d= -f2)
   DIRECT=$(grep '^direct=' "$WORK/output" | tail -1 | cut -d= -f2)
@@ -386,6 +393,33 @@ run_case
 expect "note kept" "$(NOTE_OF sea-point)" "Owner note"
 
 # --- Review findings, 2026-12-02 ----------------------------------------------
+
+echo "A video ID starting with a dash (Signal Hill's does) is still repaired"
+setup "[$(echo "$CAM_A" | jq -c '.streamUrl = "https://www.youtube.com/embed/-Qi7IXhSScA"')]"
+echo "{\"items\":[$(video -Qi7IXhSScA 'Sea Point Live' none true UCvanilla)]}" > "$FIXTURES/videos.json"
+echo '{"items":[{"id":{"videoId":"NEWaaaaaaaa"},"snippet":{"title":"Sea Point Live"}}]}' > "$FIXTURES/search.json"
+echo "{\"items\":[$(video NEWaaaaaaaa 'Sea Point Live' live true UCvanilla)]}" > "$FIXTURES/video-NEWaaaaaaaa.json"
+run_case
+expect "repointed" "$(URL_OF sea-point)" "https://www.youtube.com/embed/NEWaaaaaaaa"
+
+echo "The review PR applies on top of main as committed: only the repoint differs"
+setup "[$CAM_A]"
+echo "{\"items\":[$(video OLDaaaaaaaa 'Sea Point Live' none true UCvanilla)]}" > "$FIXTURES/videos.json"
+echo '{"items":[{"id":{"videoId":"NEWaaaaaaaa"},"snippet":{"title":"Sea Point Live 2"}}]}' > "$FIXTURES/search.json"
+echo "{\"items\":[$(video NEWaaaaaaaa 'Sea Point Live 2' live true UCvanilla)]}" > "$FIXTURES/video-NEWaaaaaaaa.json"
+run_case
+expect "review list" "$(cat "$WORK/review.tsv")" "$(printf 'sea-point\tNEWaaaaaaaa')"
+expect "PR differs from main only in that camera's url, enabled, autoPaused and note" \
+  "$(diff <(jq -S '.cameras[0] | del(.streamUrl, .enabled, .autoPaused, .note)' "$WORK/cameras.json") <(jq -S '.cameras[0] | del(.streamUrl, .enabled, .autoPaused, .note)' "$WORK/review.json") && echo same)" same
+
+echo "Paused cameras are searched on the twice-daily schedule"
+setup "[$CAM_T_PAUSED]"
+echo "{\"items\":[$(video OLDtttttttt 'Cape Town Live Stream 24/7' none true UCflooring "$T_DEC1" 2026-12-01T14:33:24Z)]}" > "$FIXTURES/videos.json"
+echo '{"items":[{"id":{"videoId":"NEWtttttttt"},"snippet":{"title":"Cape Town Live Stream 24/7"}}]}' > "$FIXTURES/search.json"
+echo '{"items":[{"contentDetails":{"videoId":"OLDtttttttt"}}]}' > "$FIXTURES/playlist.json"
+echo "{\"items\":[$(video NEWtttttttt 'Cape Town Live Stream 24/7' live true UCflooring 2026-12-02T10:00:00Z)]}" > "$FIXTURES/video-NEWtttttttt.json"
+SEARCH_PAUSED=true run_case
+expect "restored" "$(ON_OF table-mountain)" true
 
 echo "Paused cameras skip search (100 quota units), so search alone cannot restore one"
 setup "[$CAM_T_PAUSED]"

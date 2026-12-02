@@ -36,8 +36,15 @@
 # Two results, because a pause must never wait for a review:
 #   cameras.json   changes that apply now: pauses, restores, and repoints that
 #                  may apply themselves. Committed straight to main.
-#   $REVIEW_FILE   the same plus the repoints that need a person. Only written
-#                  when there are some; it becomes the PR.
+#   $REVIEW_FILE   the repoints that need a person, one "camera-id<TAB>video-id"
+#                  per line. Only written when there are some. The workflow
+#                  applies them on top of main as it is then, with
+#                  `auto-repoint.sh --apply-review FILE`, and opens the PR.
+#
+# Paused cameras are retried about hourly, so they skip search (100 quota
+# units) and look only at the channel's newest uploads, where any new
+# broadcast appears. SEARCH_PAUSED=true (the twice-daily schedule) searches for
+# them too, in case a stream is missing from the uploads list.
 #
 # Writes a markdown summary to $SUMMARY_FILE. Sets `changed=<n>` (repoints),
 # `automerge=true|false`, `direct=true|false` (cameras.json changed) and
@@ -46,14 +53,10 @@
 set -u
 
 SUMMARY_FILE="${SUMMARY_FILE:-repoint-summary.md}"
-REVIEW_FILE="${REVIEW_FILE:-cameras.review.json}"
-: > "$SUMMARY_FILE"
+REVIEW_FILE="${REVIEW_FILE:-cameras.review.tsv}"
 CHANGED=0
 NEEDS_REVIEW=0
 NOW=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
-ORIGINAL=$(mktemp)
-cp cameras.json "$ORIGINAL"
-cp cameras.json "$REVIEW_FILE"
 # Shown to visitors in Settings. The site strips characters other than
 # letters, digits, spaces and basic punctuation, and cuts it at 100.
 PAUSE_NOTE="The stream has ended. This camera comes back by itself when the next one goes live."
@@ -68,12 +71,7 @@ finish() {
   else
     cp "$ORIGINAL" cameras.json
   fi
-  if [ "$NEEDS_REVIEW" -gt 0 ]; then
-    review=true
-    edit "$REVIEW_FILE" --arg d "${NOW%%T*}" '.updated = $d'
-  else
-    rm -f "$REVIEW_FILE"
-  fi
+  [ "$NEEDS_REVIEW" -gt 0 ] && review=true
   {
     echo "changed=${CHANGED}"
     echo "automerge=${automerge}"
@@ -116,10 +114,23 @@ give_up() { # summary line without the trailing newline
       outcome=" **Paused**: hidden from visitors, so they do not see the ended stream's recording, until a live replacement is found."
     fi
     pause cameras.json "$id"
-    pause "$REVIEW_FILE" "$id"
   fi
   printf -- '%s%s\n' "$1" "$outcome" >> "$SUMMARY_FILE"
 }
+
+# Applies the repoints that waited for a person to cameras.json as it is now.
+if [ "${1:-}" = "--apply-review" ]; then
+  while IFS=$'\t' read -r cam video; do
+    [ -n "$cam" ] && point_at cameras.json "$cam" "$video"
+  done < "$2"
+  edit cameras.json --arg d "${NOW%%T*}" '.updated = $d'
+  exit 0
+fi
+
+: > "$SUMMARY_FILE"
+rm -f "$REVIEW_FILE"
+ORIGINAL=$(mktemp)
+cp cameras.json "$ORIGINAL"
 
 if [ -z "${YT_API_KEY:-}" ]; then
   echo "YT_API_KEY is not set; cannot check cameras from CI. Skipping." >&2
@@ -180,7 +191,6 @@ for row in "${rows[@]}"; do
   if [ "$live_now" = "true" ] && [ "$embeddable" = "true" ]; then
     if [ -n "$paused" ]; then
       point_at cameras.json "$id" "$vid"
-      point_at "$REVIEW_FILE" "$id" "$vid"
       printf -- '- **%s** (`%s`): its own stream `%s` is live again, so it is switched back on (paused since %s).\n' \
         "$name" "$id" "$vid" "$paused" >> "$SUMMARY_FILE"
     fi
@@ -223,7 +233,7 @@ for row in "${rows[@]}"; do
   # broadcast, which is among the channel's newest uploads. Four paused
   # cameras searching hourly would use the whole daily quota.
   search=""
-  if [ -z "$paused" ]; then
+  if [ -z "$paused" ] || [ "${SEARCH_PAUSED:-false}" = "true" ]; then
     search=$(api "https://www.googleapis.com/youtube/v3/search?part=snippet&channelId=${channel}&eventType=live&type=video&maxResults=25&key=${YT_API_KEY}")
   fi
   search_ids=""
@@ -241,7 +251,7 @@ for row in "${rows[@]}"; do
 
   # Every candidate is confirmed directly before it counts, so a stale search
   # hit can neither be picked nor make a real replacement look ambiguous.
-  cand_ids=$(printf '%s\n' "$search_ids" "$recent_ids" | tr ',' '\n' | grep -v '^$' | grep -vxF "$vid" | awk '!seen[$0]++' | paste -sd, -)
+  cand_ids=$(printf '%s\n' "$search_ids" "$recent_ids" | tr ',' '\n' | grep -v '^$' | grep -vxF -e "$vid" | awk '!seen[$0]++' | paste -sd, -)
   hits=()
   rejected=""
   if [ -n "$cand_ids" ]; then
@@ -297,17 +307,15 @@ for row in "${rows[@]}"; do
   if [ -n "$old_title" ] && [ "$old_title" = "$new_title" ] && [ "$new_channel" = "$channel" ]; then
     verdict="Same channel and exactly the same title as the stream that died, so this change may merge itself."
     point_at cameras.json "$id" "$new_vid"
-    point_at "$REVIEW_FILE" "$id" "$new_vid"
   elif [ "$trust" = "true" ] && [ "$new_channel" = "$channel" ]; then
     # Uniqueness is already guaranteed: more than one match stopped above.
     verdict="Same channel and the only live stream matching \`${match}\`, and this camera has \`trustChannel\`, so this change may merge itself."
     point_at cameras.json "$id" "$new_vid"
-    point_at "$REVIEW_FILE" "$id" "$new_vid"
   else
     NEEDS_REVIEW=$((NEEDS_REVIEW + 1))
     # The repoint waits for a person; until then the camera is paused rather
     # than left showing an ended stream.
-    point_at "$REVIEW_FILE" "$id" "$new_vid"
+    printf '%s\t%s\n' "$id" "$new_vid" >> "$REVIEW_FILE"
     if [ "$live_now" != "true" ]; then
       pause cameras.json "$id"
       verdict_pause=" Paused until then, so visitors do not see the ended stream's recording."

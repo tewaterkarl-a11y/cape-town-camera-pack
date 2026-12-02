@@ -54,6 +54,9 @@ jobs:
         id: repoint
         env:
           YT_API_KEY: ${{ secrets.YT_API_KEY }}
+          # Paused cameras are searched only on this workflow's own twice-daily
+          # schedule; the hourly retries use the cheaper uploads list.
+          SEARCH_PAUSED: ${{ github.event_name == 'schedule' && inputs.from_monitor != true }}
         run: |
           chmod +x scripts/auto-repoint.sh
           SUMMARY_FILE=repoint-summary.md scripts/auto-repoint.sh
@@ -108,10 +111,12 @@ jobs:
 
           # One long-lived branch, force-pushed each run, so repeated failures
           # collect in a single PR instead of spawning a new one every time.
-          # Based on the commit the results were worked out from: on a main
-          # that moved meanwhile, the PR would undo the other changes.
-          git checkout -B "$BRANCH" "$GITHUB_SHA"
-          if [ -f cameras.review.json ]; then mv cameras.review.json cameras.json; fi
+          # Built on main as it is now (including anything committed above),
+          # with only the repoints that wait for a person applied on top.
+          git checkout -B "$BRANCH"
+          if [ -f cameras.review.tsv ]; then
+            bash scripts/auto-repoint.sh --apply-review cameras.review.tsv
+          fi
           git add cameras.json
           git commit -m "Repoint dead cameras to their current live stream IDs
 
