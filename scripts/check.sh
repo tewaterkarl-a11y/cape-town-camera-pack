@@ -94,15 +94,19 @@ if [ -n "${YT_API_KEY:-}" ]; then
       embeddable=$(echo "$api_resp" | jq -r --arg v "$vid" '.items[] | select(.id == $v) | .status.embeddable')
       ended_at=$(echo "$api_resp" | jq -r --arg v "$vid" '.items[] | select(.id == $v) | .liveStreamingDetails.actualEndTime // empty')
       title=$(echo "$api_resp" | jq -r --arg v "$vid" '.items[] | select(.id == $v) | .snippet.title // empty')
+      # When the stream began: the date on the picture. An ended stream's
+      # recording plays from here, which is how a camera ends up a day behind.
+      started_at=$(echo "$api_resp" | jq -r --arg v "$vid" '.items[] | select(.id == $v) | .liveStreamingDetails.actualStartTime // empty')
+      [ -n "$state" ] && echo "${name}: video ${vid}, ${state}, started ${started_at:-unknown}${ended_at:+, ended $ended_at}" >&2
       if [ -z "$state" ]; then
         failed_ids+=("CAMERA REMOVED: ${name} (${id}, video ${vid}) — video no longer exists or is private")
       elif [ "$state" != "live" ]; then
-        failed_ids+=("CAMERA NOT LIVE: ${name} (${id}, video ${vid}) — liveBroadcastContent=${state}")
+        failed_ids+=("CAMERA NOT LIVE: ${name} (${id}, video ${vid}) — liveBroadcastContent=${state}${started_at:+; visitors see the recording from ${started_at}}")
       # liveBroadcastContent can still say "live" after a stream has ended,
       # while visitors see its recording (2026-10-15). actualEndTime settles
       # it. Same rule as auto-repoint.sh, so the repair job agrees it is dead.
       elif [ -n "$ended_at" ]; then
-        failed_ids+=("CAMERA NOT LIVE: ${name} (${id}, video ${vid}) — stream ended at ${ended_at}; visitors see its recording")
+        failed_ids+=("CAMERA NOT LIVE: ${name} (${id}, video ${vid}) — stream ended at ${ended_at}; visitors see its recording from ${started_at:-its start}")
       elif echo "$title" | grep -qi 'replay'; then
         failed_ids+=("CAMERA NOT LIVE: ${name} (${id}, video ${vid}) — titled as a replay: ${title}")
       elif [ "$embeddable" = "false" ]; then
@@ -131,6 +135,16 @@ else
   done < <(jq -r '.cameras[] | select(.enabled) | [.id, .name, .streamUrl] | @tsv' cameras.json)
 fi
 
+# --- 3. Cameras auto-repoint has paused -----------------------------------------
+# Hidden from visitors because their stream ended with nothing to replace it.
+# Reported so the alert stays open and the watcher keeps starting the monitor,
+# whose repoint job switches them back on once their channel is live again.
+# Kept apart from failed_ids so the bot-wall guard below counts only checks.
+paused_lines=()
+while IFS=$'\t' read -r id name since; do
+  [ -n "$id" ] && paused_lines+=("CAMERA PAUSED: ${name} (${id}) — its stream ended with nothing live to replace it, so it has been hidden from visitors since ${since}. It comes back by itself when its channel is live again.")
+done < <(jq -r '.cameras[] | select(.enabled != true and (.autoPaused // "") != "") | [.id, .name, .autoPaused] | @tsv' cameras.json)
+
 # Sanity guard (scrape path only): if EVERY camera failed but the site is up,
 # the runner is almost certainly being bot-walled by YouTube. Don't raise a
 # false alarm. API results are trusted as-is.
@@ -142,6 +156,9 @@ else
     echo "$line" >> "$REPORT_FILE"
   done
 fi
+for line in "${paused_lines[@]}"; do
+  echo "$line" >> "$REPORT_FILE"
+done
 
 echo "Checked site + ${total} cameras; $(wc -l < "$REPORT_FILE") problem(s) recorded." >&2
 exit 0

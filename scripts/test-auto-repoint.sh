@@ -44,11 +44,19 @@ video() { # id title state embeddable channel [actualStartTime] [actualEndTime]
 run_case() {
   local out
   out=$(cd "$WORK" && FIXTURES="$FIXTURES" PATH="$WORK/bin:$PATH" YT_API_KEY=test GITHUB_OUTPUT="$WORK/output" \
-    SUMMARY_FILE="$WORK/summary.md" bash "$ROOT/scripts/auto-repoint.sh" 2>&1)
+    SUMMARY_FILE="$WORK/summary.md" REVIEW_FILE="$WORK/review.json" bash "$ROOT/scripts/auto-repoint.sh" 2>&1)
   CHANGED=$(grep '^changed=' "$WORK/output" | tail -1 | cut -d= -f2)
   AUTOMERGE=$(grep '^automerge=' "$WORK/output" | tail -1 | cut -d= -f2)
-  URL_OF() { jq -r --arg id "$1" '.cameras[] | select(.id == $id) | .streamUrl' "$WORK/cameras.json"; }
+  DIRECT=$(grep '^direct=' "$WORK/output" | tail -1 | cut -d= -f2)
+  REVIEW=$(grep '^review=' "$WORK/output" | tail -1 | cut -d= -f2)
 }
+# What goes straight to main (cameras.json) and what the PR would hold.
+URL_OF() { jq -r --arg id "$1" '.cameras[] | select(.id == $id) | .streamUrl' "$WORK/cameras.json"; }
+ON_OF() { jq -r --arg id "$1" '.cameras[] | select(.id == $id) | .enabled' "$WORK/cameras.json"; }
+PAUSED_OF() { jq -r --arg id "$1" '.cameras[] | select(.id == $id) | .autoPaused // ""' "$WORK/cameras.json"; }
+NOTE_OF() { jq -r --arg id "$1" '.cameras[] | select(.id == $id) | .note // ""' "$WORK/cameras.json"; }
+REVIEW_URL_OF() { jq -r --arg id "$1" '.cameras[] | select(.id == $id) | .streamUrl' "$WORK/review.json"; }
+REVIEW_ON_OF() { jq -r --arg id "$1" '.cameras[] | select(.id == $id) | .enabled' "$WORK/review.json"; }
 
 expect() { # description actual expected
   if [ "$2" = "$3" ]; then
@@ -90,6 +98,11 @@ run_case
 expect "one camera changed" "$CHANGED" 1
 expect "automerge refused" "$AUTOMERGE" false
 expect "summary asks for a person" "$(grep -c 'The title changed' "$WORK/summary.md")" 1
+expect "main: paused while it waits" "$(ON_OF sea-point)" false
+expect "main: stream URL untouched" "$(URL_OF sea-point)" "https://www.youtube.com/embed/OLDaaaaaaaa"
+expect "PR: repointed and switched on" "$(REVIEW_URL_OF sea-point) $(REVIEW_ON_OF sea-point)" "https://www.youtube.com/embed/NEWaaaaaaaa true"
+expect "PR: no pause marker" "$(jq -r '.cameras[0].autoPaused // "none"' "$WORK/review.json")" none
+expect "both results flagged" "$DIRECT $REVIEW" "true true"
 
 echo "Old video deleted, so no title to compare: wait for a person"
 setup "[$CAM_A]"
@@ -124,9 +137,10 @@ echo "{\"items\":[$(video OLDaaaaaaaa 'Sea Point Live' none true UCvanilla)]}" >
 echo '{"items":[{"id":{"videoId":"NEWaaaaaaaa"},"snippet":{"title":"Sea Point Live"}}]}' > "$FIXTURES/search.json"
 echo "{\"items\":[$(video NEWaaaaaaaa 'Sea Point Live' live false UCvanilla)]}" > "$FIXTURES/video-NEWaaaaaaaa.json"
 run_case
-expect "nothing changed" "$CHANGED" 0
+expect "nothing repointed" "$CHANGED" 0
 expect "automerge not allowed" "$AUTOMERGE" false
 expect "stream URL untouched" "$(URL_OF sea-point)" "https://www.youtube.com/embed/OLDaaaaaaaa"
+expect "paused instead" "$(ON_OF sea-point)" false
 
 CAM_T='{"id":"table-mountain","name":"Table Mountain","type":"youtube","streamUrl":"https://www.youtube.com/embed/OLDtttttttt","enabled":true,"channelId":"UCflooring","titleMatch":"Cape Town Live","trustChannel":true}'
 
@@ -197,9 +211,11 @@ echo '{"items":[]}' > "$FIXTURES/search.json"
 echo '{"items":[{"contentDetails":{"videoId":"YESTERDAYyy"}}]}' > "$FIXTURES/playlist.json"
 echo "{\"items\":[$(video YESTERDAYyy 'Cape Town Live Cam 24/7 | 8 Oct 2026 | LIVE REPLAY' none true UCflooring)]}" > "$FIXTURES/video-YESTERDAYyy.json"
 run_case
-expect "nothing changed" "$CHANGED" 0
+expect "nothing repointed" "$CHANGED" 0
 expect "stream URL untouched" "$(URL_OF table-mountain)" "https://www.youtube.com/embed/OLDtttttttt"
 expect "summary says no live match" "$(grep -c 'No live stream on the channel matching' "$WORK/summary.md")" 1
+expect "paused, so the recording is not shown" "$(ON_OF table-mountain)" false
+expect "applies without review" "$DIRECT $REVIEW" "true false"
 
 # --- 2026-10-15: the camera showed yesterday's stream ------------------------
 # liveBroadcastContent can still say "live" after a stream has ended, and
@@ -263,8 +279,9 @@ setup "[$CAM_T]"
 echo "{\"items\":[$(video OLDtttttttt 'Cape Town Live Cam' none true UCflooring)]}" > "$FIXTURES/videos.json"
 echo '' > "$FIXTURES/search.json"
 run_case
-expect "nothing changed" "$CHANGED" 0
+expect "nothing repointed" "$CHANGED" 0
 expect "summary says both failed" "$(grep -c 'both failed' "$WORK/summary.md")" 1
+expect "paused anyway: its own stream is known to have ended" "$(ON_OF table-mountain)" false
 
 echo "All cameras healthy: nothing to do"
 setup "[$CAM_A]"
@@ -273,6 +290,98 @@ echo '{"items":[]}' > "$FIXTURES/search.json"
 run_case
 expect "nothing changed" "$CHANGED" 0
 expect "automerge not allowed" "$AUTOMERGE" false
+expect "no direct change, no PR" "$DIRECT $REVIEW" "false false"
+expect "no review file left behind" "$([ -e "$WORK/review.json" ] && echo yes || echo no)" no
+expect "updated date untouched" "$(jq -r .updated "$WORK/cameras.json")" 2026-09-09
+
+# --- 2026-12-02: the operator went offline for a day -------------------------
+# 7LoDwzs3Gz0 ended at 14:33 UTC on 1 December and the channel had no live or
+# upcoming stream for the next 19 hours. The camera stayed on, so visitors saw
+# the recording, dated the day before.
+T_DEC1="2026-12-01T11:59:07Z"
+
+echo "Channel offline, nothing to switch to: paused with a note"
+setup "[$CAM_T]"
+echo "{\"items\":[$(video OLDtttttttt 'Cape Town Live Stream 24/7' none true UCflooring "$T_DEC1" 2026-12-01T14:33:24Z)]}" > "$FIXTURES/videos.json"
+echo '{"items":[]}' > "$FIXTURES/search.json"
+echo '{"items":[{"contentDetails":{"videoId":"OLDtttttttt"}}]}' > "$FIXTURES/playlist.json"
+run_case
+expect "switched off" "$(ON_OF table-mountain)" false
+expect "marked as paused" "$([ -n "$(PAUSED_OF table-mountain)" ] && echo yes)" yes
+expect "note for visitors" "$(NOTE_OF table-mountain | grep -c 'comes back by itself')" 1
+expect "stream URL kept" "$(URL_OF table-mountain)" "https://www.youtube.com/embed/OLDtttttttt"
+expect "summary gives the footage date" "$(grep -c "recording starts at $T_DEC1" "$WORK/summary.md")" 1
+expect "summary says paused" "$(grep -c 'Paused' "$WORK/summary.md")" 1
+expect "updated date set" "$(jq -r .updated "$WORK/cameras.json")" "$(date -u +%Y-%m-%d)"
+
+CAM_T_PAUSED='{"id":"table-mountain","name":"Table Mountain","type":"youtube","streamUrl":"https://www.youtube.com/embed/OLDtttttttt","enabled":false,"autoPaused":"2026-12-01T21:36:00Z","note":"The stream has ended. This camera comes back by itself when the next one goes live.","channelId":"UCflooring","titleMatch":"Cape Town Live","trustChannel":true}'
+
+echo "Paused, still nothing live: stays paused, first pause time kept, no commit"
+setup "[$CAM_T_PAUSED]"
+echo "{\"items\":[$(video OLDtttttttt 'Cape Town Live Stream 24/7' none true UCflooring "$T_DEC1" 2026-12-01T14:33:24Z)]}" > "$FIXTURES/videos.json"
+echo '{"items":[]}' > "$FIXTURES/search.json"
+echo '{"items":[{"contentDetails":{"videoId":"OLDtttttttt"}}]}' > "$FIXTURES/playlist.json"
+run_case
+expect "still off" "$(ON_OF table-mountain)" false
+expect "pause time kept" "$(PAUSED_OF table-mountain)" 2026-12-01T21:36:00Z
+expect "nothing to commit" "$DIRECT $REVIEW" "false false"
+expect "summary says still paused" "$(grep -c 'Still paused' "$WORK/summary.md")" 1
+
+echo "Paused, channel live again (trustChannel): switched back on straight away"
+setup "[$CAM_T_PAUSED]"
+echo "{\"items\":[$(video OLDtttttttt 'Cape Town Live Stream 24/7' none true UCflooring "$T_DEC1" 2026-12-01T14:33:24Z)]}" > "$FIXTURES/videos.json"
+echo '{"items":[{"id":{"videoId":"NEWtttttttt"},"snippet":{"title":"Cape Town Live Stream 24/7"}}]}' > "$FIXTURES/search.json"
+echo "{\"items\":[$(video NEWtttttttt 'Cape Town Live Stream at Night' live true UCflooring 2026-12-02T10:00:00Z)]}" > "$FIXTURES/video-NEWtttttttt.json"
+run_case
+expect "repointed" "$(URL_OF table-mountain)" "https://www.youtube.com/embed/NEWtttttttt"
+expect "switched on" "$(ON_OF table-mountain)" true
+expect "pause marker and note removed" "$(PAUSED_OF table-mountain)$(NOTE_OF table-mountain)" ""
+expect "applies without review" "$DIRECT $REVIEW $AUTOMERGE" "true false true"
+expect "summary gives the new stream's start" "$(grep -c 'live since 2026-12-02T10:00:00Z' "$WORK/summary.md")" 1
+
+echo "Paused, renamed stream on a camera without trustChannel: stays paused, the PR switches it on"
+setup "[$(echo "$CAM_T_PAUSED" | jq -c 'del(.trustChannel)')]"
+echo "{\"items\":[$(video OLDtttttttt 'Cape Town Live Stream 24/7' none true UCflooring "$T_DEC1" 2026-12-01T14:33:24Z)]}" > "$FIXTURES/videos.json"
+echo '{"items":[{"id":{"videoId":"NEWtttttttt"},"snippet":{"title":"Cape Town Live, new name"}}]}' > "$FIXTURES/search.json"
+echo "{\"items\":[$(video NEWtttttttt 'Cape Town Live, new name' live true UCflooring 2026-12-02T10:00:00Z)]}" > "$FIXTURES/video-NEWtttttttt.json"
+run_case
+expect "main: still paused" "$(ON_OF table-mountain) $(PAUSED_OF table-mountain)" "false 2026-12-01T21:36:00Z"
+expect "PR: repointed and on" "$(REVIEW_URL_OF table-mountain) $(REVIEW_ON_OF table-mountain)" "https://www.youtube.com/embed/NEWtttttttt true"
+expect "only a PR" "$DIRECT $REVIEW" "false true"
+
+echo "Paused, its own video live again: switched back on"
+setup "[$CAM_T_PAUSED]"
+echo "{\"items\":[$(video OLDtttttttt 'Cape Town Live Stream 24/7' live true UCflooring "$T_DEC1")]}" > "$FIXTURES/videos.json"
+echo '{"items":[]}' > "$FIXTURES/search.json"
+run_case
+expect "switched on" "$(ON_OF table-mountain)" true
+expect "same stream" "$(URL_OF table-mountain)" "https://www.youtube.com/embed/OLDtttttttt"
+expect "applies without review" "$DIRECT $REVIEW" "true false"
+
+echo "Switched off by a person (no autoPaused): never touched"
+setup "[$(echo "$CAM_T" | jq -c '.enabled = false | .note = "Embedding off"')]"
+echo "{\"items\":[$(video OLDtttttttt 'Cape Town Live Stream 24/7' live true UCflooring "$T_DEC1")]}" > "$FIXTURES/videos.json"
+echo '{"items":[]}' > "$FIXTURES/search.json"
+run_case
+expect "still off" "$(ON_OF table-mountain)" false
+expect "note kept" "$(NOTE_OF table-mountain)" "Embedding off"
+expect "nothing to commit" "$DIRECT $REVIEW" "false false"
+
+echo "Live but embedding turned off, no replacement: not paused (needs a person)"
+setup "[$CAM_A]"
+echo "{\"items\":[$(video OLDaaaaaaaa 'Sea Point Live' live false UCvanilla)]}" > "$FIXTURES/videos.json"
+echo '{"items":[]}' > "$FIXTURES/search.json"
+run_case
+expect "still on" "$(ON_OF sea-point)" true
+expect "nothing to commit" "$DIRECT $REVIEW" "false false"
+
+echo "A note on a camera that was not auto-paused survives a repoint"
+setup "[$(echo "$CAM_A" | jq -c '.note = "Owner note"')]"
+echo "{\"items\":[$(video OLDaaaaaaaa 'Sea Point Live' none true UCvanilla)]}" > "$FIXTURES/videos.json"
+echo '{"items":[{"id":{"videoId":"NEWaaaaaaaa"},"snippet":{"title":"Sea Point Live"}}]}' > "$FIXTURES/search.json"
+echo "{\"items\":[$(video NEWaaaaaaaa 'Sea Point Live' live true UCvanilla)]}" > "$FIXTURES/video-NEWaaaaaaaa.json"
+run_case
+expect "note kept" "$(NOTE_OF sea-point)" "Owner note"
 
 if [ "$FAILURES" -gt 0 ]; then
   echo "$FAILURES check(s) failed"

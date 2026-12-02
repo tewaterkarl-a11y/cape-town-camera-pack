@@ -12,6 +12,12 @@ name: Auto-repoint dead cameras
 # opens a PR and waits for a person, because a machine cannot tell whether a
 # renamed stream still shows the same place.
 #
+# A dead camera with no replacement that can apply now is paused instead
+# (switched off with "autoPaused"), and switched back on by a later run once
+# its channel is live again. Pausing always applies straight away, even when
+# another change in the same run waits for a PR (owner request, 2026-12-02:
+# visitors saw a day-old recording while nothing was live to switch to).
+#
 # Started three ways: the monitor calls it when it finds a dead camera, twice
 # a day on a schedule as a fallback, and by hand.
 
@@ -52,22 +58,24 @@ jobs:
           chmod +x scripts/auto-repoint.sh
           SUMMARY_FILE=repoint-summary.md scripts/auto-repoint.sh
 
-      # Same-title restart: no PR, no email. The commit message and the run
-      # summary are the record, and reverting the commit undoes it. Only ever
-      # from main, so a manual run on another branch cannot push to main.
-      - name: Commit same-title restarts straight to main
+      # Pauses, restores and same-title restarts: no PR, no email. The commit
+      # message and the run summary are the record, and reverting the commit
+      # undoes it. Only ever from main, so a manual run on another branch
+      # cannot push to main.
+      - name: Commit changes that apply now straight to main
         id: direct
-        if: steps.repoint.outputs.automerge == 'true' && github.ref == 'refs/heads/main'
+        if: steps.repoint.outputs.direct == 'true' && github.ref == 'refs/heads/main'
         run: |
           set -eu
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add cameras.json
-          git commit -m "Repoint dead cameras to their current live stream IDs
+          git commit -m "Repoint or pause dead cameras
 
-          Same channel and exactly the same title as the stream that died, so
-          committed directly. Each replacement was confirmed live and
-          embeddable through the YouTube Data API.
+          Applied directly: a camera moved to a stream on the same channel with
+          the same title (or with trustChannel), confirmed live and embeddable
+          through the YouTube Data API, or paused because nothing live could
+          replace it yet. Any change that needs a person is in a PR instead.
 
           $(cat repoint-summary.md)"
           # main may have moved since checkout; rebase and retry rather than fail.
@@ -80,7 +88,7 @@ jobs:
             echo "Could not push the repoint to main; the change was not applied." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          echo "Committed same-title restart(s) straight to main." >> "$GITHUB_STEP_SUMMARY"
+          echo "Committed the changes that apply now straight to main." >> "$GITHUB_STEP_SUMMARY"
           echo "pushed=true" >> "$GITHUB_OUTPUT"
 
       # When called by the monitor it re-checks the cameras itself straight
@@ -89,8 +97,10 @@ jobs:
         if: steps.direct.outputs.pushed == 'true' && inputs.from_monitor != true
         run: gh workflow run monitor.yml --repo "$GITHUB_REPOSITORY" --ref main || true
 
+      # On main this holds only what waits for a person, on top of anything
+      # committed above. On another branch it holds everything.
       - name: Open or update the repoint PR for changes that need a person
-        if: steps.repoint.outputs.changed != '' && steps.repoint.outputs.changed != '0' && steps.direct.outputs.pushed != 'true'
+        if: steps.repoint.outputs.review == 'true' || (steps.repoint.outputs.direct == 'true' && steps.direct.outputs.pushed != 'true')
         run: |
           set -eu
           git config user.name "github-actions[bot]"
@@ -99,6 +109,7 @@ jobs:
           # One long-lived branch, force-pushed each run, so repeated failures
           # collect in a single PR instead of spawning a new one every time.
           git checkout -B "$BRANCH"
+          if [ -f cameras.review.json ]; then mv cameras.review.json cameras.json; fi
           git add cameras.json
           git commit -m "Repoint dead cameras to their current live stream IDs
 

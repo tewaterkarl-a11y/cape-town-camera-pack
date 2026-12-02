@@ -13,6 +13,11 @@ name: Watch cameras between monitor runs
 # A run that starts while one is still going waits for it, so they hand over
 # with little or no gap.
 #
+# GitHub also starts this schedule late or not at all: on 1 December 2026 no
+# watcher ran from 16:40 to 08:55 UTC the next day. So each run starts its
+# own successor as it finishes, and the hourly schedule only restarts the
+# chain if it ever breaks.
+#
 # Cost: one YouTube Data API unit per check (about 150 a day of the 10,000
 # daily quota). The monitor, whose repair search costs 100 units, is started
 # at most once an hour while a problem lasts. Actions minutes are free for
@@ -77,3 +82,10 @@ jobs:
             fi
             sleep 600
           done
+
+      - name: Start the next watcher
+        # Queued behind this run by the concurrency group, so it starts as
+        # this one ends. Not after a failure: that must stay visible.
+        run: |
+          gh workflow run watch.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            || echo "::warning::Could not start the next watcher; the hourly schedule will restart it."
