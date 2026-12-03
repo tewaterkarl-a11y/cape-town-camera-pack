@@ -118,8 +118,8 @@
       "id": "table-mountain-lions-head",
       "name": "Table Mountain & Lion’s Head Panorama",
       "type": "youtube",
-      "streamUrl": "https://www.youtube.com/embed/bTg-36YKZ_Y",
-      "enabled": false,
+      "streamUrl": "https://www.youtube.com/embed/eMOgDQrQ6Ms",
+      "enabled": true,
       "location": {
         "area": "City Bowl",
         "lat": null,
@@ -127,9 +127,7 @@
       },
       "channelId": "UCMyCO_-D2eLocsvoiGob7iw",
       "titleMatch": "Cape Town Live",
-      "trustChannel": true,
-      "autoPaused": "2026-12-03T06:47:26Z",
-      "note": "The stream has ended. This camera comes back by itself when the next one goes live."
+      "trustChannel": true
     }
   ]
 }
