@@ -74,7 +74,7 @@ jobs:
     permissions:
       issues: write
       contents: read
-      actions: read # to see whether the watcher is running
+      actions: write # to see whether the watcher is running, and restart it
     env:
       GH_TOKEN: ${{ github.token }}
       ISSUE_TITLE: "Monitor alert: site or camera problem detected"
@@ -122,6 +122,18 @@ jobs:
             echo "$line" | tee -a report.txt
           else
             echo "Watcher is running or finished cleanly within 3 hours."
+          fi
+          # Restart it whenever none is running or waiting to run. Each watcher
+          # starts its successor, but the chain can break (a failed run) and
+          # GitHub's schedule may not restart it for many hours: none ran from
+          # 14:46 on 2 December to 06:47 the next day, and an ended stream
+          # went unnoticed overnight.
+          if ! echo "$runs" | jq -e 'any(.[]; .status == "in_progress" or .status == "queued" or .status == "waiting" or .status == "pending")' >/dev/null; then
+            if gh workflow run watch.yml --repo "$GITHUB_REPOSITORY" --ref main; then
+              echo "No watcher was running; started one."
+            else
+              echo "::warning::No watcher was running and starting one failed."
+            fi
           fi
 
       - name: Open, update, or close the alert issue
