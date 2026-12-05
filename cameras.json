@@ -104,17 +104,15 @@
       "id": "cbd-table-mountain",
       "name": "City Bowl – Table Mountain from the CBD",
       "type": "youtube",
-      "streamUrl": "https://www.youtube.com/embed/zmi8d3UKOuY",
-      "enabled": false,
+      "streamUrl": "https://www.youtube.com/embed/m7UshzJT7DU",
+      "enabled": true,
       "location": {
         "area": "Cape Town CBD",
         "lat": null,
         "lng": null
       },
       "channelId": "UC9Ljd016Si9rv3KS-5CbpGg",
-      "titleMatch": "Live Stream Table Mountain",
-      "autoPaused": "2026-12-05T01:33:18Z",
-      "note": "The stream has ended. This camera comes back by itself when the next one goes live."
+      "titleMatch": "Live Stream Table Mountain"
     },
     {
       "id": "table-mountain-lions-head",
