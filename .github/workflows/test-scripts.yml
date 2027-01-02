@@ -1,6 +1,6 @@
 name: Test scripts
 
-# Runs the auto-repoint and health check tests (with the network faked) whenever a PR
+# Runs the auto-repoint, health check and sea temperature tests (with the network faked) whenever a PR
 # changes the scripts or workflows, so a change to the repair logic is proved
 # before it can touch cameras.json. Read-only, no secrets.
 
@@ -23,3 +23,9 @@ jobs:
         run: bash scripts/test-auto-repoint.sh
       - name: Health check reports
         run: bash scripts/test-check.sh
+      - name: Sea temperature updates
+        run: bash scripts/test-update-sea.sh
+      # The one step that uses the network: proves Open-Meteo still answers
+      # in the shape update-sea.sh expects, before a change reaches main.
+      - name: Sea temperature against the real Open-Meteo
+        run: SEA_FILE="$RUNNER_TEMP/sea.json" bash scripts/update-sea.sh && cat "$RUNNER_TEMP/sea.json"

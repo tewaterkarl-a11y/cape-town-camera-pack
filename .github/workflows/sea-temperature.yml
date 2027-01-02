@@ -1,0 +1,51 @@
+name: Update sea temperature
+
+# Writes sea.json (Atlantic off Clifton, False Bay off Muizenberg) for the
+# homepage, from the Open-Meteo marine model (owner decision, 2027-01-02).
+# Sea temperature changes over hours, not minutes, so four runs a day are
+# plenty, and GitHub starting one late does no harm: the site only hides the
+# numbers once the file is more than 24 hours old.
+#
+# scripts/update-sea.sh writes only when a value moves by 0.1°C or the file
+# is 12 hours old, so most runs commit nothing. It fails the run, and so sends
+# an email, only once the file is more than 24 hours old. See RUNBOOK.md in
+# capetownwindow, "Sea temperature missing from the homepage".
+
+on:
+  schedule:
+    - cron: "23 3,8,12,16 * * *" # about 05:20, 10:20, 14:20 and 18:20 SAST
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sea-temperature
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Fetch the sea temperature
+        id: sea
+        run: bash scripts/update-sea.sh | tee -a "$GITHUB_STEP_SUMMARY" | grep '^changed=' >> "$GITHUB_OUTPUT"
+
+      # Only ever from main, so a manual run on another branch cannot push.
+      - name: Commit to main
+        if: steps.sea.outputs.changed == 'true' && github.ref == 'refs/heads/main'
+        run: |
+          set -eu
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sea.json
+          git commit -m "Update sea temperature"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then exit 0; fi
+            git pull --rebase origin main
+          done
+          echo "::error::Could not push sea.json to main."
+          exit 1
